@@ -17,6 +17,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from bayes_nets._native import count_configs
+
 
 class MLEParameterLearner:
     """Estimate CPDs via MLE with Laplace / Dirichlet smoothing.
@@ -133,24 +135,10 @@ class MLEParameterLearner:
             return counts / counts.sum()
 
         parent_card = [int(cardinality[p]) for p in parents]
-        n_parent_configs = int(np.prod(parent_card))
-
-        # Parent configuration index for every row
-        configs = np.zeros(n_samples, dtype=int)
-        mult = 1
-        for j, p in enumerate(parents):
-            configs += data[:, p] * mult
-            mult *= parent_card[j]
-
-        cpd = np.zeros((n_parent_configs, k))
-        for pc in range(n_parent_configs):
-            mask = configs == pc
-            w_pc = w[mask] if w is not None else None
-            counts = np.bincount(data[mask, var], weights=w_pc, minlength=k).astype(float) + alpha_k
-            total = counts.sum()
-            cpd[pc, :] = counts / total if total > 0 else 1.0 / k
-
-        return cpd
+        hist = count_configs(data[:, var], data[:, parents], parent_card, k, w)
+        counts = hist + alpha_k
+        totals = counts.sum(axis=1, keepdims=True)
+        return np.where(totals > 0, counts / totals, 1.0 / k)
 
 
 class LogisticRegressionParameterLearner:

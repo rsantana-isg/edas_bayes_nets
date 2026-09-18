@@ -1,0 +1,16 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / build artifacts
+*.egg-info/
+build/
+dist/
+*.egg
+
+# Compiled C / Cython extensions
+*.so
+*.pyd
+bayes_nets/_native/_kernels.c
+bayes_nets/_native/*.so

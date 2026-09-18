@@ -84,6 +84,7 @@ from scipy.special import gammaln
 from scipy.stats import chi2 as chi2_dist
 
 from bayes_nets.scoring import ScoringMethod, K2ScoringMethod
+from bayes_nets._native import pairwise_mi
 
 
 # ---------------------------------------------------------------------------
@@ -3296,33 +3297,7 @@ def _pairwise_mutual_information(
     ``MI[i, j] = sum_{a,b} p(a,b) log( p(a,b) / (p(a) p(b)) )`` using the
     (optionally weighted) empirical distribution.  Diagonal is zero.
     """
-    data = np.asarray(data, dtype=int)
-    n_samples, n_vars = data.shape
-    if sample_weights is None:
-        w = np.ones(n_samples, dtype=float)
-    else:
-        w = np.asarray(sample_weights, dtype=float) * n_samples
-    wsum = w.sum()
-
-    # marginal distributions
-    marg = []
-    for v in range(n_vars):
-        c = np.bincount(data[:, v], weights=w, minlength=int(cardinality[v])).astype(float)
-        marg.append(c / wsum)
-
-    mi = np.zeros((n_vars, n_vars), dtype=float)
-    for i in range(n_vars):
-        ci = int(cardinality[i])
-        for j in range(i + 1, n_vars):
-            cj = int(cardinality[j])
-            joint_idx = data[:, i] * cj + data[:, j]
-            joint = np.bincount(joint_idx, weights=w, minlength=ci * cj).astype(float)
-            joint = (joint / wsum).reshape(ci, cj)
-            outer = np.outer(marg[i], marg[j])
-            mask = joint > 0
-            val = float(np.sum(joint[mask] * np.log(joint[mask] / outer[mask])))
-            mi[i, j] = mi[j, i] = max(val, 0.0)
-    return mi
+    return pairwise_mi(data, cardinality, sample_weights)
 
 
 def _tarjan_scc(adj: np.ndarray) -> List[List[int]]:

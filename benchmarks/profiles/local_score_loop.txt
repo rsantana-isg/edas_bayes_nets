@@ -1,0 +1,28 @@
+         43051 function calls in 0.219 seconds
+
+   Ordered by: cumulative time
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+      450    0.146    0.000    0.219    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:294(local_score)
+      450    0.027    0.000    0.028    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:169(_parent_config_indices)
+     6650    0.028    0.000    0.028    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+     3100    0.001    0.000    0.022    0.000 {method 'sum' of 'numpy.ndarray' objects}
+     3100    0.001    0.000    0.021    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/_methods.py:47(_sum)
+     3100    0.003    0.000    0.016    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2304(sum)
+     3550    0.005    0.000    0.015    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:66(_wrapreduction)
+      450    0.000    0.000    0.003    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:3287(prod)
+     3100    0.002    0.000    0.002    0.000 {method 'astype' of 'numpy.ndarray' objects}
+     3550    0.002    0.000    0.002    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:67(<dictcomp>)
+      450    0.001    0.000    0.001    0.000 {built-in method numpy.zeros}
+     3100    0.001    0.000    0.001    0.000 {built-in method builtins.isinstance}
+      450    0.001    0.000    0.001    0.000 {built-in method builtins.getattr}
+     3100    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/multiarray.py:906(bincount)
+      450    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:314(<listcomp>)
+     3100    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2299(_sum_dispatcher)
+     3550    0.000    0.000    0.000    0.000 {method 'items' of 'dict' objects}
+      450    0.000    0.000    0.000    0.000 {built-in method builtins.max}
+      450    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:111(_effective_weights)
+      450    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:3282(_prod_dispatcher)
+        1    0.000    0.000    0.000    0.000 {method 'disable' of '_lsprof.Profiler' objects}
+
+

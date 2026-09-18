@@ -49,6 +49,8 @@ from typing import List, Optional
 import numpy as np
 from scipy.special import gammaln  # type: ignore
 
+from bayes_nets import _native
+
 
 # ---------------------------------------------------------------------------
 # Base class
@@ -148,22 +150,16 @@ def _log_likelihood(
         return float(np.sum(counts[nz] * np.log(counts[nz] / total)))
 
     parent_card = [int(cardinality[p]) for p in parents]
-    n_parent_configs = int(np.prod(parent_card))
-    parent_configs = _parent_config_indices(data, parents, parent_card, n_samples)
-
-    ll = 0.0
-    for pc in range(n_parent_configs):
-        mask = parent_configs == pc
-        w_pc = w[mask] if w is not None else None
-        n_pc = float(w_pc.sum()) if w_pc is not None else float(mask.sum())
-        if n_pc == 0 and alpha == 0.0:
-            continue
-        counts = np.bincount(data[mask, var], weights=w_pc, minlength=k).astype(float) + alpha
-        total = counts.sum()
-        nz = counts > 0
-        ll += float(np.sum(counts[nz] * np.log(counts[nz] / total)))
-
-    return ll
+    hist = _native.count_configs(data[:, var], data[:, parents], parent_card, k, w)
+    totals = hist.sum(axis=1)
+    valid_rows = (totals > 0) | (alpha > 0.0)
+    if not np.any(valid_rows):
+        return 0.0
+    c = hist[valid_rows] + alpha
+    row_totals = c.sum(axis=1, keepdims=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        contrib = np.where(c > 0, c * np.log(c / row_totals), 0.0)
+    return float(contrib.sum())
 
 
 def _parent_config_indices(
@@ -173,12 +169,7 @@ def _parent_config_indices(
     n_samples: int,
 ) -> np.ndarray:
     """Encode parent configurations as integer indices (row-major, first parent varies fastest)."""
-    configs = np.zeros(n_samples, dtype=int)
-    mult = 1
-    for j, p in enumerate(parents):
-        configs += data[:, p] * mult
-        mult *= parent_card[j]
-    return configs
+    return _native.config_index(data[:, parents], parent_card)
 
 
 def _n_parameters(var: int, parents: List[int], cardinality: np.ndarray) -> int:
@@ -312,19 +303,8 @@ class K2ScoringMethod(ScoringMethod):
             return float(score)
 
         parent_card = [int(cardinality[p]) for p in parents]
-        n_parent_configs = int(np.prod(parent_card))
-        parent_configs = _parent_config_indices(data, parents, parent_card, n_samples)
-
-        score = 0.0
-        for pc in range(n_parent_configs):
-            mask = parent_configs == pc
-            w_pc = w[mask] if w is not None else None
-            n_pc = float(w_pc.sum()) if w_pc is not None else float(mask.sum())
-            counts = np.bincount(data[mask, var], weights=w_pc, minlength=k).astype(float)
-            score += gammaln(alpha) - gammaln(n_pc + alpha)
-            score += float(np.sum(gammaln(counts + alpha_k) - gammaln(alpha_k)))
-
-        return score
+        hist = _native.count_configs(data[:, var], data[:, parents], parent_card, k, w)
+        return float(_native.k2_ll_rows(hist, alpha, alpha_k).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -876,14 +856,7 @@ def _dt_ll_rows(hist: np.ndarray, alpha_k: float) -> np.ndarray:
     Rows whose count sum is zero (absent parent value) return 0, matching the
     exact scorer which skips empty children.
     """
-    present = hist.sum(axis=1) > 0
-    c = hist + alpha_k
-    totals = c.sum(axis=1, keepdims=True)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        contrib = c * np.log(c / totals)
-    ll = contrib.sum(axis=1)
-    ll[~present] = 0.0
-    return ll
+    return _native.dt_ll_rows(hist, alpha_k)
 
 
 def _k2_ll_rows(hist: np.ndarray, alpha: float, alpha_k: float) -> np.ndarray:
@@ -891,13 +864,7 @@ def _k2_ll_rows(hist: np.ndarray, alpha: float, alpha_k: float) -> np.ndarray:
 
     Rows whose count sum is zero return 0 (exact scorer skips empty children).
     """
-    present = hist.sum(axis=1) > 0
-    n_eff = hist.sum(axis=1)
-    c = hist + alpha_k
-    row = (gammaln(alpha) - gammaln(n_eff + alpha)
-           + np.sum(gammaln(c) - gammaln(alpha_k), axis=1))
-    row[~present] = 0.0
-    return row
+    return _native.k2_ll_rows(hist, alpha, alpha_k)
 
 
 def _weighted_joint_hist(
@@ -908,8 +875,7 @@ def _weighted_joint_hist(
     k: int,
 ) -> np.ndarray:
     """Weighted ``(cp, k)`` histogram of ``(parent_value, var_value)`` in one pass."""
-    flat = parent_vals * k + var_vals
-    return np.bincount(flat, weights=weights, minlength=cp * k).astype(float).reshape(cp, k)
+    return _native.joint_hist(parent_vals, var_vals, cp, k, weights)
 
 
 class FastDecisionTreeMDLScorer(DecisionTreeMDLScorer):

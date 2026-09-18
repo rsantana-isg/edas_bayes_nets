@@ -264,6 +264,20 @@ class TestFastScorers:
                 exact.local_score(var, parents, data, card)
             )
 
+    @pytest.mark.parametrize("alpha", [0.0, 0.5, 1.0, 2.0])
+    def test_fast_dt_equals_exact_all_alphas(self, mixed_data, alpha):
+        # Regression: at alpha=0 the fast scorer used to compute 0*log(0)=NaN
+        # (unmasked zero counts) and diverge from the exact scorer.
+        data, card = mixed_data
+        exact = DecisionTreeMDLScorer(alpha=alpha)
+        fast = FastDecisionTreeMDLScorer(alpha=alpha)
+        for var in range(data.shape[1]):
+            parents = [p for p in range(data.shape[1]) if p != var][:4]
+            se = exact.local_score(var, parents, data, card)
+            sf = fast.local_score(var, parents, data, card)
+            assert np.isfinite(sf)
+            assert sf == pytest.approx(se)
+
     def test_fit_fast_local_scoring_matches_exact_structure(self, chain_data):
         data, card = chain_data
         nv = data.shape[1]
@@ -414,3 +428,44 @@ class TestPriority3:
         assert isinstance(pdg, ProbabilisticDecisionGraph)
         assert pdg.n_parameter_nodes >= nv
         assert np.isfinite(pdg.log_probability(data[0]))
+
+    def test_bn_to_pdg_dense_cpd_routing(self):
+        # Regression: for a dense CPD with parents, _row_distribution used to
+        # always return the first row, ignoring the parent assignment. The PDG
+        # log-probability must match the source BN's dense CPD exactly.
+        rng = np.random.default_rng(0)
+        n = 3000
+        v0 = rng.integers(0, 2, size=n)
+        v1 = v0.copy()  # var1 == var0: strong dependence
+        data = np.column_stack([v0, v1])
+        card = np.array([2, 2])
+        bn = BayesianNetwork(2, card)
+        adj = np.zeros((2, 2), dtype=int)
+        adj[0, 1] = 1
+        bn.set_structure(adj)
+        bn.learn_parameters(data)  # dense CPDs (no local structure)
+        pdg = bn_to_pdg(bn)
+
+        def bn_logprob(x):
+            x = np.asarray(x, int)
+            lp = 0.0
+            for var in range(bn.n_vars):
+                e = bn.cpds[var]
+                pars = e["parents"]
+                tbl = np.asarray(e["cpd"], float)
+                if pars:
+                    mult, cfg = 1, 0
+                    for j, p in enumerate(pars):
+                        cfg += x[p] * mult
+                        mult *= int(bn.cardinality[p])
+                    row = tbl[cfg]
+                else:
+                    row = tbl
+                p = row[x[var]]
+                lp += np.log(p) if p > 0 else -np.inf
+            return lp
+
+        for a in ([0, 0], [0, 1], [1, 0], [1, 1]):
+            assert pdg.log_probability(a) == pytest.approx(bn_logprob(a))
+        # Consistent assignment must be far more likely than the inconsistent one.
+        assert pdg.log_probability([1, 1]) > pdg.log_probability([1, 0]) + 3.0

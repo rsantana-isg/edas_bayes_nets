@@ -33,6 +33,49 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from bayes_nets._native import config_index
+
+
+class _DenseCPDRouter:
+    """Route a parent configuration to its row of a dense CPD table.
+
+    Mirrors the mixed-radix configuration index used throughout the library
+    (see :class:`bayes_nets.parameter_learning` and the samplers): the config
+    index of a parent assignment ``(v_0, ..., v_{m-1})`` is
+    ``sum_j v_j * prod(card_0 .. card_{j-1})`` — the **first** parent is the
+    least-significant (fastest-varying) digit.  Exposes the same
+    ``prob_matrix(parent_values)`` interface as
+    :class:`bayes_nets.local_structure.LocalStructureCPD`, so
+    :meth:`ProbabilisticDecisionGraph._row_distribution` can treat dense and
+    local-structure CPDs uniformly.
+    """
+
+    __slots__ = ("table", "parent_card")
+
+    def __init__(self, table: np.ndarray, parent_card: List[int]) -> None:
+        self.table = np.asarray(table, dtype=float)  # (n_configs, var_card)
+        self.parent_card = [int(c) for c in parent_card]
+
+    def prob_matrix(self, parent_values: np.ndarray) -> np.ndarray:
+        """Return the CPD rows for each parent configuration.
+
+        Parameters
+        ----------
+        parent_values : np.ndarray, shape (n_rows, n_parents)
+
+        Returns
+        -------
+        np.ndarray, shape (n_rows, var_card)
+        """
+        pv = np.asarray(parent_values, dtype=int)
+        if pv.ndim != 2:
+            pv = pv.reshape(1, -1)
+        n_rows = pv.shape[0]
+        if pv.shape[1] == 0:
+            return np.repeat(self.table[0][None, :], n_rows, axis=0)
+        configs = config_index(pv, self.parent_card)
+        return self.table[configs]
+
 
 class PDGParameterNode:
     """One parameter node of a PDG: a distribution over a single variable.
@@ -76,8 +119,9 @@ class ProbabilisticDecisionGraph:
         Parent variables of each variable (from the source BN).
     reach : dict[int, object]
         Per-variable routing information used to select a parameter node from a
-        parent configuration (here, the compact ``LocalStructureCPD`` when the
-        source CPD had local structure, else ``None`` for a dense table).
+        parent configuration: the compact ``LocalStructureCPD`` when the source
+        CPD had local structure, a :class:`_DenseCPDRouter` for a dense table
+        with parents, or ``None`` for a root variable (a single marginal row).
 
     Notes
     -----
@@ -116,7 +160,7 @@ class ProbabilisticDecisionGraph:
         if local is not None:
             pv = assignment[parents].reshape(1, -1) if parents else np.zeros((1, 0), dtype=int)
             return local.prob_matrix(pv)[0]
-        # Dense fallback: a single parameter node (marginal) when no routing.
+        # No router installed: root variable with a single marginal row.
         nodes = self.parameter_nodes[var]
         return nodes[0].dist
 
@@ -196,7 +240,14 @@ def bn_to_pdg(bn) -> ProbabilisticDecisionGraph:
                 )
             table = np.asarray(table, dtype=float)
             rows = table.reshape(-1, table.shape[-1]) if table.ndim > 1 else table.reshape(1, -1)
-            # distinct rows become parameter nodes
+            if parents:
+                # Install a router so a parent configuration selects the correct
+                # dense-CPD row (Finding: without this, every assignment was
+                # scored with the first row, ignoring the parents).
+                parent_card = [int(bn.cardinality[p]) for p in parents]
+                pdg.reach[var] = _DenseCPDRouter(rows, parent_card)
+            # The distinct rows are the variable's parameter nodes, matching the
+            # local-structure branch and giving a meaningful ``n_parameter_nodes``.
             seen = set()
             for row in rows:
                 key = tuple(np.round(row, 12))

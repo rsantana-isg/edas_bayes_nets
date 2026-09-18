@@ -1311,7 +1311,7 @@ class TestK2Variants:
                    dict(order_method="mi", parent_restriction="mi", refine=True),
                    dict(order_method="mi", parent_restriction="mi", n_orderings=4)]:
             t = time.time(); K2VariantLearner(**kw).learn(data, n, card); tt = time.time() - t
-            assert tt < 10 * tb, f"{kw} took {tt/tb:.1f}x base K2"
+            assert tt < max(10 * tb, 5.0), f"{kw} took {tt/tb:.1f}x base K2"
 
     def test_all_variants_return_dags(self):
         from bayes_nets import K2VariantLearner

@@ -1,0 +1,38 @@
+         387 function calls in 0.014 seconds
+
+   Ordered by: cumulative time
+   List reduced from 35 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.014    0.014 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:812(sample)
+        1    0.013    0.013    0.014    0.014 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/sampling.py:42(sample)
+       12    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/sampling.py:127(_ensure_valid_probs)
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2207(clip)
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:48(_wrapfunc)
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:3287(prod)
+       12    0.000    0.000    0.000    0.000 {method 'clip' of 'numpy.ndarray' objects}
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:66(_wrapreduction)
+       25    0.000    0.000    0.000    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/_methods.py:96(_clip)
+       13    0.000    0.000    0.000    0.000 {method 'sum' of 'numpy.ndarray' objects}
+       13    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/_methods.py:47(_sum)
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/numerictypes.py:475(issubdtype)
+        1    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/sampling.py:109(_topological_sort)
+       24    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/numerictypes.py:293(issubclass_)
+       24    0.000    0.000    0.000    0.000 {built-in method builtins.getattr}
+       24    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/getlimits.py:178(__new__)
+       36    0.000    0.000    0.000    0.000 {built-in method builtins.issubclass}
+        1    0.000    0.000    0.000    0.000 {built-in method numpy.zeros}
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:67(<dictcomp>)
+       12    0.000    0.000    0.000    0.000 {built-in method numpy.asarray}
+       24    0.000    0.000    0.000    0.000 {method 'get' of 'dict' objects}
+        1    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:755(has_local_structure)
+        1    0.000    0.000    0.000    0.000 {built-in method builtins.any}
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2202(_clip_dispatcher)
+       12    0.000    0.000    0.000    0.000 {method 'items' of 'dict' objects}
+       13    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:757(<genexpr>)
+       12    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:3282(_prod_dispatcher)
+        1    0.000    0.000    0.000    0.000 {built-in method numpy.array}
+       12    0.000    0.000    0.000    0.000 {method 'pop' of 'list' objects}
+
+

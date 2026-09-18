@@ -1,0 +1,38 @@
+         14001 function calls in 0.043 seconds
+
+   Ordered by: cumulative time
+   List reduced from 57 to 30 due to restriction <30>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    0.043    0.043 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:126(fit)
+        1    0.000    0.000    0.042    0.042 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:220(learn_structure)
+        1    0.000    0.000    0.042    0.042 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:1941(learn)
+        1    0.001    0.001    0.042    0.042 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:706(learn)
+      264    0.000    0.000    0.038    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:741(local)
+      144    0.001    0.000    0.038    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:695(local_score)
+      144    0.002    0.000    0.029    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:752(_build_leaves)
+      276    0.000    0.000    0.027    0.000 {built-in method builtins.sum}
+      540    0.017    0.000    0.022    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:717(_k2_leaf)
+      396    0.009    0.000    0.020    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:793(<genexpr>)
+      288    0.000    0.000    0.007    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/scoring.py:711(<genexpr>)
+     1488    0.003    0.000    0.003    0.000 {method 'reduce' of 'numpy.ufunc' objects}
+      540    0.001    0.000    0.003    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2304(sum)
+      672    0.001    0.000    0.003    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:66(_wrapreduction)
+      552    0.000    0.000    0.002    0.000 {method 'sum' of 'numpy.ndarray' objects}
+      264    0.000    0.000    0.001    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:2436(any)
+      552    0.000    0.000    0.001    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/_methods.py:47(_sum)
+      132    0.000    0.000    0.001    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:94(_joint_table_size)
+      264    0.000    0.000    0.001    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:86(_wrapreduction_any_all)
+      132    0.001    0.000    0.001    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:747(parents_of)
+      132    0.000    0.000    0.001    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:3287(prod)
+      132    0.001    0.000    0.001    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/structure_learning.py:101(_would_create_cycle)
+      144    0.001    0.000    0.001    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/numeric.py:170(ones)
+      144    0.000    0.000    0.000    0.000 {built-in method numpy.arange}
+      672    0.000    0.000    0.000    0.000 /home/rsantana/.local/lib/python3.11/site-packages/numpy/_core/fromnumeric.py:67(<dictcomp>)
+      552    0.000    0.000    0.000    0.000 {method 'astype' of 'numpy.ndarray' objects}
+        1    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/bayesian_network.py:664(learn_parameters)
+        1    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/parameter_learning.py:50(learn)
+       12    0.000    0.000    0.000    0.000 /media/rsantana/ReallyCrucial1/Dropbox/Pending_Papers/N160_Bayes_Nets_EDAs/github/edas_bayes_nets/bayes_nets/parameter_learning.py:112(_estimate_cpd)
+      135    0.000    0.000    0.000    0.000 {built-in method numpy.asarray}
+
+

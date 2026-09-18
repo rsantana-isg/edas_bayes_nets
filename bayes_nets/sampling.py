@@ -20,6 +20,8 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from bayes_nets._native import ancestral_sample
+
 
 class ProbabilisticLogicSampler:
     """Generate samples via probabilistic logic sampling (ancestral sampling).
@@ -74,33 +76,9 @@ class ProbabilisticLogicSampler:
             rng = np.random.default_rng()
 
         order = self._topological_sort(adjacency, n_vars)
-        population = np.zeros((n_samples, n_vars), dtype=int)
-
-        for var in order:
-            var_info = cpds[var]
-            parents: List[int] = var_info["parents"]
-            cpd: np.ndarray = var_info["cpd"]
-            k = int(cardinality[var])
-
-            if not parents:
-                # Root variable: sample from marginal probability vector
-                probs = self._ensure_valid_probs(cpd)
-                population[:, var] = rng.choice(k, size=n_samples, p=probs)
-            else:
-                # Non-root: sample conditionally on parent values
-                parent_card = [int(cardinality[p]) for p in parents]
-                mult = 1
-                configs = np.zeros(n_samples, dtype=int)
-                for j, p in enumerate(parents):
-                    configs += population[:, p] * mult
-                    mult *= parent_card[j]
-
-                # Vectorised sampling via cumulative sum trick
-                for i in range(n_samples):
-                    probs = self._ensure_valid_probs(cpd[configs[i], :])
-                    population[i, var] = rng.choice(k, p=probs)
-
-        return population
+        parents_list = [cpds[var]["parents"] for var in range(n_vars)]
+        cpd_tables = [cpds[var]["cpd"] for var in range(n_vars)]
+        return ancestral_sample(order, parents_list, cpd_tables, cardinality, n_samples, rng=rng)
 
     # ------------------------------------------------------------------
     # Helpers

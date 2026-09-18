@@ -1,0 +1,202 @@
+[
+  {
+    "method": "k2",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.007277621887624264,
+    "t_native_sec": 0.00446298299357295,
+    "speedup": 1.6306631457266623,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_pen",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.016003090888261795,
+    "t_native_sec": 0.00912025198340416,
+    "speedup": 1.754676396812514,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_mi",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.014336875174194574,
+    "t_native_sec": 0.007758438121527433,
+    "speedup": 1.8479073944553184,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_refine",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.03149225516244769,
+    "t_native_sec": 0.022067361045628786,
+    "speedup": 1.4270965657076533,
+    "adjacency_equal": true
+  },
+  {
+    "method": "bic",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.017786534037441015,
+    "t_native_sec": 0.01461291080340743,
+    "speedup": 1.2171794022922224,
+    "adjacency_equal": true
+  },
+  {
+    "method": "stable_hc",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.018579409923404455,
+    "t_native_sec": 0.01650697411969304,
+    "speedup": 1.1255491035900378,
+    "adjacency_equal": true
+  },
+  {
+    "method": "tabu",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.2696437290869653,
+    "t_native_sec": 0.2492265091277659,
+    "speedup": 1.0819223445798558,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dt",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.031841220799833536,
+    "t_native_sec": 0.0263172653503716,
+    "speedup": 1.2098985352740663,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dg",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.06939903786405921,
+    "t_native_sec": 0.0638287109322846,
+    "speedup": 1.0872699268152874,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dg_ndg",
+    "n_vars": 15,
+    "n_samples": 2000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.008973287884145975,
+    "t_native_sec": 0.005308443680405617,
+    "speedup": 1.6903801611888494,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.01496294979006052,
+    "t_native_sec": 0.009779802989214659,
+    "speedup": 1.5299847866630778,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_pen",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.03276699874550104,
+    "t_native_sec": 0.023414465133100748,
+    "speedup": 1.399434006253627,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_mi",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.03018397931009531,
+    "t_native_sec": 0.021243558265268803,
+    "speedup": 1.4208532738812991,
+    "adjacency_equal": true
+  },
+  {
+    "method": "k2_refine",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.04700621170923114,
+    "t_native_sec": 0.03439795924350619,
+    "speedup": 1.3665407118041513,
+    "adjacency_equal": true
+  },
+  {
+    "method": "bic",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.03880626382306218,
+    "t_native_sec": 0.03457477316260338,
+    "speedup": 1.122386649958868,
+    "adjacency_equal": true
+  },
+  {
+    "method": "stable_hc",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.04671453591436148,
+    "t_native_sec": 0.03611615905538201,
+    "speedup": 1.293452491521246,
+    "adjacency_equal": true
+  },
+  {
+    "method": "tabu",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 8.669602424837649,
+    "t_native_sec": 9.761297840159386,
+    "speedup": 0.8881608334057439,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dt",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.09007645305246115,
+    "t_native_sec": 0.09618602832779288,
+    "speedup": 0.9364816763770422,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dg",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.10833756206557155,
+    "t_native_sec": 0.09524509124457836,
+    "speedup": 1.1374608460122448,
+    "adjacency_equal": true
+  },
+  {
+    "method": "dg_ndg",
+    "n_vars": 20,
+    "n_samples": 5000,
+    "max_parents": 2,
+    "t_fallback_sec": 0.028385208919644356,
+    "t_native_sec": 0.01773419976234436,
+    "speedup": 1.6005914729750395,
+    "adjacency_equal": true
+  }
+]

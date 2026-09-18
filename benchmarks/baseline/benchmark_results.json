@@ -1,0 +1,160 @@
+{
+  "count_configs": [
+    {
+      "n_samples": 1000,
+      "n_parents": 1,
+      "t_fallback_sec": 1.7673242837190628e-05,
+      "t_native_sec": 5.031004548072815e-06,
+      "speedup": 3.512865605331359
+    },
+    {
+      "n_samples": 1000,
+      "n_parents": 3,
+      "t_fallback_sec": 2.0399224013090134e-05,
+      "t_native_sec": 5.780253559350967e-06,
+      "speedup": 3.5291226939498914
+    },
+    {
+      "n_samples": 1000,
+      "n_parents": 5,
+      "t_fallback_sec": 2.489611506462097e-05,
+      "t_native_sec": 6.585847586393356e-06,
+      "speedup": 3.780244643993495
+    },
+    {
+      "n_samples": 10000,
+      "n_parents": 1,
+      "t_fallback_sec": 3.798492252826691e-05,
+      "t_native_sec": 3.290874883532524e-05,
+      "speedup": 1.1542499752373676
+    },
+    {
+      "n_samples": 10000,
+      "n_parents": 3,
+      "t_fallback_sec": 6.391899660229683e-05,
+      "t_native_sec": 3.839610144495964e-05,
+      "speedup": 1.6647262142987085
+    },
+    {
+      "n_samples": 10000,
+      "n_parents": 5,
+      "t_fallback_sec": 0.00010161381214857101,
+      "t_native_sec": 4.763389006257057e-05,
+      "speedup": 2.133225147370788
+    },
+    {
+      "n_samples": 50000,
+      "n_parents": 1,
+      "t_fallback_sec": 0.00014636898413300514,
+      "t_native_sec": 0.000274003017693758,
+      "speedup": 0.5341874894844982
+    },
+    {
+      "n_samples": 50000,
+      "n_parents": 3,
+      "t_fallback_sec": 0.0005030510947108269,
+      "t_native_sec": 0.0003226189874112606,
+      "speedup": 1.559273056887874
+    },
+    {
+      "n_samples": 50000,
+      "n_parents": 5,
+      "t_fallback_sec": 0.0006674071773886681,
+      "t_native_sec": 0.0002518072724342346,
+      "speedup": 2.6504682368257537
+    },
+    {
+      "n_samples": 100000,
+      "n_parents": 1,
+      "t_fallback_sec": 0.00032555311918258667,
+      "t_native_sec": 0.0003067152574658394,
+      "speedup": 1.0614180783583789
+    },
+    {
+      "n_samples": 100000,
+      "n_parents": 3,
+      "t_fallback_sec": 0.0008489671163260937,
+      "t_native_sec": 0.00040804315358400345,
+      "speedup": 2.08058169551255
+    },
+    {
+      "n_samples": 100000,
+      "n_parents": 5,
+      "t_fallback_sec": 0.0017510699108242989,
+      "t_native_sec": 0.0006646811962127686,
+      "speedup": 2.634450802582612
+    }
+  ],
+  "ancestral_sample": [
+    {
+      "n_samples": 1000,
+      "t_fallback_sec": 0.001111500896513462,
+      "t_native_sec": 0.0005806381814181805,
+      "speedup": 1.9142745552810105
+    },
+    {
+      "n_samples": 10000,
+      "t_fallback_sec": 0.0036377361975610256,
+      "t_native_sec": 0.001535923220217228,
+      "speedup": 2.368436227591204
+    },
+    {
+      "n_samples": 50000,
+      "t_fallback_sec": 0.01683113817125559,
+      "t_native_sec": 0.006647397298365831,
+      "speedup": 2.5319892005542206
+    },
+    {
+      "n_samples": 100000,
+      "t_fallback_sec": 0.03831426706165075,
+      "t_native_sec": 0.013964105863124132,
+      "speedup": 2.743768017602157
+    }
+  ],
+  "pairwise_mi": [
+    {
+      "n_vars": 10,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.0018068831413984299,
+      "t_native_sec": 0.0008868612349033356,
+      "speedup": 2.03739104866318
+    },
+    {
+      "n_vars": 25,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.012758370023220778,
+      "t_native_sec": 0.005627851001918316,
+      "speedup": 2.2670056508020457
+    },
+    {
+      "n_vars": 50,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.05242122011259198,
+      "t_native_sec": 0.027968982234597206,
+      "speedup": 1.8742626983311437
+    }
+  ],
+  "fit_k2": [
+    {
+      "n_vars": 10,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.003772839903831482,
+      "t_native_sec": 0.002540478017181158,
+      "speedup": 1.485090553162006
+    },
+    {
+      "n_vars": 20,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.014069049153476954,
+      "t_native_sec": 0.010388192720711231,
+      "speedup": 1.3543307803124498
+    },
+    {
+      "n_vars": 30,
+      "n_samples": 5000,
+      "t_fallback_sec": 0.038656755816191435,
+      "t_native_sec": 0.030073852743953466,
+      "speedup": 1.2853941975879235
+    }
+  ]
+}
