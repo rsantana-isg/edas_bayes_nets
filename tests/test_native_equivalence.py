@@ -345,3 +345,138 @@ class TestInvariantsAndDeterminism:
         h1 = native.count_configs(y, p, card[1:], 3)
         h2 = native.count_configs(y, p, card[1:], 3)
         assert h1.tobytes() == h2.tobytes()
+
+
+# ---------------------------------------------------------------------------
+# 7. R1 & R3 Kernels: DT/DG scoring, split/merge, tabular, chi2, group-lasso
+# ---------------------------------------------------------------------------
+
+
+class TestNewNativeKernelsEquivalence:
+    def _sample_data(self, rng, n_samples=90, card=(2, 3, 2, 2, 3, 2, 2, 2)):
+        card = np.asarray(card, dtype=np.int64)
+        data = np.column_stack([rng.integers(0, c, size=n_samples) for c in card])
+        # Inject structured dependencies
+        data[:, 2] = np.where(rng.random(n_samples) < 0.8, data[:, 0] ^ (data[:, 1] > 0), data[:, 2])
+        data[:, 3] = np.where(rng.random(n_samples) < 0.85, data[:, 2], 1 - data[:, 2])
+        return data, card
+
+    @pytest.mark.parametrize("weighted", [False, True])
+    @pytest.mark.parametrize("max_depth,max_leaves", [(-1, -1), (2, -1), (-1, 6)])
+    def test_dt_and_dg_local_score_equivalence(self, rng, weighted, max_depth, max_leaves):
+        from bayes_nets import _native as nat_pkg
+        if not nat_pkg.HAVE_NATIVE:
+            pytest.skip("Native extension not available")
+        data, card = self._sample_data(rng)
+        data_T = np.ascontiguousarray(data.T, dtype=np.int64)
+        w = rng.uniform(0.2, 2.0, size=data.shape[0]) if weighted else None
+        parents = np.array([0, 1, 3, 4], dtype=np.int64)
+
+        dt_c = native.dt_local_score(data_T, card, 2, parents, w, 1.0, max_depth, max_leaves)
+        dt_p = fallback.dt_local_score(data_T, card, 2, parents, w, 1.0, max_depth, max_leaves)
+        assert dt_c == pytest.approx(dt_p, rel=1e-12, abs=1e-12)
+
+        for use_k2 in (True, False):
+            dg_c = native.dg_local_score(data_T, card, 2, parents, w, 1.0, max_depth, max_leaves, use_k2)
+            dg_p = fallback.dg_local_score(data_T, card, 2, parents, w, 1.0, max_depth, max_leaves, use_k2)
+            assert dg_c == pytest.approx(dg_p, rel=1e-12, abs=1e-12)
+
+    @pytest.mark.parametrize("use_k2", [True, False])
+    def test_dt_best_split_and_merge_leaves_equivalence(self, rng, use_k2):
+        from bayes_nets import _native as nat_pkg
+        if not nat_pkg.HAVE_NATIVE:
+            pytest.skip("Native extension not available")
+        data, card = self._sample_data(rng)
+        data_T = np.ascontiguousarray(data.T, dtype=np.int64)
+        idx = np.arange(data.shape[0], dtype=np.int64)
+        cands = np.array([0, 1, 3, 4, 5], dtype=np.int64)
+        w = rng.uniform(0.5, 1.5, size=data.shape[0])
+
+        p_c, g_c = native.dt_best_split(data_T, card, 2, idx, cands, w, 1.0, float(w.sum()), use_k2, -1)
+        p_p, g_p = fallback.dt_best_split(data_T, card, 2, idx, cands, w, 1.0, float(w.sum()), use_k2, -1)
+        assert p_c == p_p
+        assert g_c == pytest.approx(g_p, rel=1e-12, abs=1e-12)
+
+        lc = rng.uniform(0.0, 20.0, size=(8, 3))
+        assert native.merge_leaves_best_k2(lc, 1.0) == fallback.merge_leaves_best_k2(lc, 1.0)
+
+    def test_tabular_ll_k2_and_chi2_equivalence(self, rng):
+        from bayes_nets import _native as nat_pkg
+        if not nat_pkg.HAVE_NATIVE:
+            pytest.skip("Native extension not available")
+        data, card = self._sample_data(rng)
+        data_T = np.ascontiguousarray(data.T, dtype=np.int64)
+        w = rng.uniform(0.3, 1.7, size=data.shape[0])
+        for pa in ([], [0], [0, 1, 4]):
+            pa_arr = np.array(pa, dtype=np.int64)
+            for alpha in (0.0, 1.0):
+                assert native.tabular_ll_score(data_T, card, 2, pa_arr, w, alpha) == pytest.approx(
+                    fallback.tabular_ll_score(data_T, card, 2, pa_arr, w, alpha), rel=1e-12, abs=1e-12
+                )
+            assert native.tabular_k2_score(data_T, card, 2, pa_arr, w, 1.0) == pytest.approx(
+                fallback.tabular_k2_score(data_T, card, 2, pa_arr, w, 1.0), rel=1e-12, abs=1e-12
+            )
+
+        for cond in ([], [0], [0, 1]):
+            c_arr = np.array(cond, dtype=np.int64)
+            s_c, d_c = native.chi2_ci_stat(data_T, 2, 3, c_arr, card, w)
+            s_p, d_p = fallback.chi2_ci_stat(data_T, 2, 3, c_arr, card, w)
+            assert d_c == d_p
+            assert s_c == pytest.approx(s_p, rel=1e-12, abs=1e-12)
+
+    def test_group_lasso_bcd_binary_and_multivalued_equivalence(self, rng):
+        from bayes_nets import _native as nat_pkg
+        if not nat_pkg.HAVE_NATIVE:
+            pytest.skip("Native extension not available")
+        n = 80
+        # Binary (size 1) and multi-valued (sizes 2, 3) groups
+        sizes = np.array([1, 1, 2, 3, 1, 2], dtype=np.int64)
+        starts = np.cumsum(np.concatenate([[0], sizes[:-1]])).astype(np.int64)
+        p = int(sizes.sum())
+        phi = rng.normal(size=(n, p))
+        phi -= phi.mean(axis=0, keepdims=True)
+        y = phi[:, 0] * 1.5 - phi[:, 3] * 1.2 + rng.normal(scale=0.2, size=n)
+
+        b_c = native.group_lasso_bcd(phi, y, starts, sizes, 5.0, 200, 1e-6)
+        b_p = fallback.group_lasso_bcd(phi, y, starts, sizes, 5.0, 200, 1e-6)
+        np.testing.assert_allclose(b_c, b_p, rtol=1e-4, atol=1e-5)
+
+    def test_end_to_end_learners_native_vs_fallback(self, rng):
+        from bayes_nets import _native as nat_pkg
+        if not nat_pkg.HAVE_NATIVE:
+            pytest.skip("Native extension not available")
+        from bayes_nets.structure_learning import (
+            DecisionTreeLearner,
+            DecisionGraphLearner,
+            DecisionGraphNDGLearner,
+            StablePCLearner,
+            SARTREPruner,
+            learn_markov_structure,
+        )
+        data, card = self._sample_data(rng, n_samples=70, card=(2, 2, 2, 2, 2, 2, 2, 2))
+        n_vars = data.shape[1]
+        for learner in [
+            DecisionTreeLearner(max_parents=4, alpha=1.0),
+            DecisionGraphLearner(max_parents=4, alpha=1.0, split_score="k2"),
+            DecisionGraphLearner(max_parents=4, alpha=1.0, split_score="mdl", max_leaves=16),
+            DecisionGraphNDGLearner(max_parents=4, alpha=1.0),
+            StablePCLearner(alpha_ci=0.05, max_cond_set_size=2, max_parents=4),
+            SARTREPruner(lam=0.05, max_parents=4),
+        ]:
+            nat_pkg.set_native_enabled(True)
+            adj_c = learner.learn(data, n_vars, card)
+            nat_pkg.set_native_enabled(False)
+            try:
+                adj_p = learner.learn(data, n_vars, card)
+            finally:
+                nat_pkg.set_native_enabled(True)
+            assert np.array_equal(adj_c, adj_p), f"{type(learner).__name__} diverged"
+
+        nat_pkg.set_native_enabled(True)
+        ms_c = learn_markov_structure(data, card, method="dtsl", max_parents=4)
+        nat_pkg.set_native_enabled(False)
+        try:
+            ms_p = learn_markov_structure(data, card, method="dtsl", max_parents=4)
+        finally:
+            nat_pkg.set_native_enabled(True)
+        assert np.array_equal(ms_c.adjacency, ms_p.adjacency)

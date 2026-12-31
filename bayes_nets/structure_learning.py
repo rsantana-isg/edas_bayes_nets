@@ -75,15 +75,17 @@ sample_weights : array of float, shape (n_samples,), optional
 
 from __future__ import annotations
 
+from bisect import insort
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, as_completed
 from itertools import combinations
 from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
-from scipy.special import gammaln
+from scipy.special import chdtrc, gammaln
 from scipy.stats import chi2 as chi2_dist
 
 from bayes_nets.scoring import ScoringMethod, K2ScoringMethod
+from bayes_nets import _native
 from bayes_nets._native import pairwise_mi
 
 
@@ -94,9 +96,128 @@ from bayes_nets._native import pairwise_mi
 
 def _joint_table_size(cardinality: np.ndarray, variables: List[int]) -> int:
     """Number of cells in the joint table of *variables*."""
-    if not variables:
-        return 1
-    return int(np.prod(cardinality[np.asarray(variables, dtype=int)]))
+    prod = 1
+    for v in variables:
+        prod *= int(cardinality[v])
+    return prod
+
+
+class _IncrementalDAG:
+    """DAG representation with O(1) bitmask cycle checks and cached parent lists.
+
+    ``anc[v]`` is a Python int bitmask whose bit ``x`` is 1 iff ``x`` can reach
+    ``v`` (including ``v`` itself).
+    """
+
+    __slots__ = (
+        "n", "card", "adj", "parents", "parent_set", "children",
+        "children_mask", "pa_card", "anc",
+    )
+
+    def __init__(
+        self,
+        n_vars: int,
+        cardinality: np.ndarray,
+        initial_adj: Optional[np.ndarray] = None,
+    ) -> None:
+        self.n = int(n_vars)
+        self.card = [int(c) for c in cardinality]
+        self.adj = (
+            np.zeros((self.n, self.n), dtype=int)
+            if initial_adj is None
+            else np.asarray(initial_adj, dtype=int).copy()
+        )
+        self.parents: List[List[int]] = [[] for _ in range(self.n)]
+        self.parent_set: List[Set[int]] = [set() for _ in range(self.n)]
+        self.children: List[List[int]] = [[] for _ in range(self.n)]
+        self.children_mask: List[int] = [0] * self.n
+        self.pa_card: List[int] = [1] * self.n
+        self.anc: List[int] = [1 << i for i in range(self.n)]
+
+        if initial_adj is not None:
+            for u in range(self.n):
+                for v in range(self.n):
+                    if self.adj[u, v]:
+                        self.parents[v].append(u)
+                        self.parent_set[v].add(u)
+                        self.children[u].append(v)
+                        self.children_mask[u] |= (1 << v)
+                        self.pa_card[v] *= self.card[u]
+            self._rebuild_anc()
+
+    def _rebuild_anc(self) -> None:
+        n = self.n
+        in_deg = [len(self.parents[v]) for v in range(n)]
+        anc = [1 << i for i in range(n)]
+        queue = [v for v in range(n) if in_deg[v] == 0]
+        head = 0
+        while head < len(queue):
+            u = queue[head]
+            head += 1
+            au = anc[u]
+            for v in self.children[u]:
+                anc[v] |= au
+                in_deg[v] -= 1
+                if in_deg[v] == 0:
+                    queue.append(v)
+        self.anc = anc
+
+    def would_add_cycle(self, u: int, v: int) -> bool:
+        """True iff adding ``u -> v`` creates a directed cycle (O(1))."""
+        return bool((self.anc[u] >> v) & 1)
+
+    def would_rev_cycle(self, u: int, v: int) -> bool:
+        """True iff reversing existing edge ``u -> v`` to ``v -> u`` creates a cycle (O(1))."""
+        return bool((self.children_mask[u] & ~(1 << v)) & self.anc[v])
+
+    def add_edge(self, u: int, v: int) -> None:
+        self.adj[u, v] = 1
+        insort(self.parents[v], u)
+        self.parent_set[v].add(u)
+        self.children[u].append(v)
+        self.children_mask[u] |= (1 << v)
+        self.pa_card[v] *= self.card[u]
+        add_bits = self.anc[u]
+        if (self.anc[v] & add_bits) != add_bits:
+            self.anc[v] |= add_bits
+            stack = [v]
+            while stack:
+                node = stack.pop()
+                for ch in self.children[node]:
+                    if (self.anc[ch] & add_bits) != add_bits:
+                        self.anc[ch] |= add_bits
+                        stack.append(ch)
+
+    def del_edge(self, u: int, v: int) -> None:
+        self.adj[u, v] = 0
+        self.parents[v].remove(u)
+        self.parent_set[v].remove(u)
+        self.children[u].remove(v)
+        self.children_mask[u] &= ~(1 << v)
+        prod = 1
+        for p in self.parents[v]:
+            prod *= self.card[p]
+        self.pa_card[v] = prod
+        self._rebuild_anc()
+
+    def rev_edge(self, u: int, v: int) -> None:
+        self.adj[u, v] = 0
+        self.parents[v].remove(u)
+        self.parent_set[v].remove(u)
+        self.children[u].remove(v)
+        self.children_mask[u] &= ~(1 << v)
+        prod = 1
+        for p in self.parents[v]:
+            prod *= self.card[p]
+        self.pa_card[v] = prod
+
+        self.adj[v, u] = 1
+        insort(self.parents[u], v)
+        self.parent_set[u].add(v)
+        self.children[v].append(u)
+        self.children_mask[v] |= (1 << u)
+        self.pa_card[u] *= self.card[v]
+        self._rebuild_anc()
 
 
 def _would_create_cycle(adjacency: np.ndarray, parent: int, child: int) -> bool:
@@ -321,41 +442,50 @@ class K2StructureLearner:
 
         scoring = K2ScoringMethod(alpha=self.alpha, sample_weights=sample_weights)
         adjacency = np.zeros((n_vars, n_vars), dtype=int)
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+        scoring._bind_native(data, data_T, card_i64)
+        try:
+            for pos, var in enumerate(eff_order):
+                var_i = int(var)
+                var_card = int(card_i64[var_i])
+                # Candidate parents: earlier in ordering AND allowed by interaction_matrix
+                possible: List[int] = [
+                    int(eff_order[i]) for i in range(pos)
+                    if interaction_matrix is None or interaction_matrix[int(eff_order[i]), var_i] != 0
+                ]
+                current_parents: List[int] = []
+                current_set: Set[int] = set()
+                pa_card = 1
+                current_score = scoring.local_score(var_i, current_parents, data, cardinality)
 
-        for pos, var in enumerate(eff_order):
-            # Candidate parents: earlier in ordering AND allowed by interaction_matrix
-            possible: List[int] = [
-                int(eff_order[i]) for i in range(pos)
-                if interaction_matrix is None or interaction_matrix[int(eff_order[i]), int(var)] != 0
-            ]
-            current_parents: List[int] = []
-            current_score = scoring.local_score(var, current_parents, data, cardinality)
+                improved = True
+                while improved and len(current_parents) < mp:
+                    improved = False
+                    best_parent = -1
+                    best_score = current_score
 
-            improved = True
-            while improved and len(current_parents) < mp:
-                improved = False
-                best_parent = -1
-                best_score = current_score
-
-                for candidate in possible:
-                    if candidate in current_parents:
-                        continue
-                    test_parents = current_parents + [candidate]
-                    if self.limit_table_size:
-                        if _joint_table_size(cardinality, [var] + test_parents) > n_samples:
+                    for candidate in possible:
+                        if candidate in current_set:
                             continue
-                    s = scoring.local_score(var, test_parents, data, cardinality)
-                    if s > best_score:
-                        best_score = s
-                        best_parent = candidate
-                        improved = True
+                        if self.limit_table_size and var_card * pa_card * int(card_i64[candidate]) > n_samples:
+                            continue
+                        s = scoring.local_score(var_i, current_parents + [candidate], data, cardinality)
+                        if s > best_score:
+                            best_score = s
+                            best_parent = candidate
+                            improved = True
 
-                if improved:
-                    current_parents.append(best_parent)
-                    current_score = best_score
+                    if improved:
+                        current_parents.append(best_parent)
+                        current_set.add(best_parent)
+                        pa_card *= int(card_i64[best_parent])
+                        current_score = best_score
 
-            for parent in current_parents:
-                adjacency[parent, var] = 1
+                for parent in current_parents:
+                    adjacency[parent, var_i] = 1
+        finally:
+            scoring._unbind_native()
 
         return adjacency
 
@@ -625,39 +755,50 @@ class GreedyHillClimbLearner:
         perm_constrained = perm_pos is not None
 
         scorer = self.scoring if sample_weights is None else self.scoring.with_weights(sample_weights)
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+        has_bind = hasattr(scorer, "_bind_native")
+        if has_bind:
+            scorer._bind_native(data, data_T, card_i64)
 
-        adjacency = np.zeros((n_vars, n_vars), dtype=int)
+        dag = _IncrementalDAG(n_vars, card_i64)
+        try:
+            for var in range(n_vars):
+                var_card = int(card_i64[var])
+                current_parents: List[int] = []
+                current_set: Set[int] = set()
+                pa_card = 1
+                current_score = scorer.local_score(var, current_parents, data, cardinality)
 
-        for var in range(n_vars):
-            current_parents: List[int] = []
-            current_score = scorer.local_score(var, current_parents, data, cardinality)
+                for _ in range(int(mp_arr[var])):
+                    best_parent = -1
+                    best_score = current_score
 
-            for _ in range(int(mp_arr[var])):
-                best_parent = -1
-                best_score = current_score
-
-                for candidate in allowed[var]:
-                    if candidate in current_parents:
-                        continue
-                    if not perm_constrained and _would_create_cycle(adjacency, candidate, var):
-                        continue
-                    test_parents = current_parents + [candidate]
-                    if self.limit_table_size:
-                        if _joint_table_size(cardinality, [var] + test_parents) > n_samples:
+                    for candidate in allowed[var]:
+                        if candidate in current_set:
                             continue
-                    s = scorer.local_score(var, test_parents, data, cardinality)
-                    if s > best_score:
-                        best_score = s
-                        best_parent = candidate
+                        if not perm_constrained and dag.would_add_cycle(candidate, var):
+                            continue
+                        if self.limit_table_size and var_card * pa_card * int(card_i64[candidate]) > n_samples:
+                            continue
+                        s = scorer.local_score(var, current_parents + [candidate], data, cardinality)
+                        if s > best_score:
+                            best_score = s
+                            best_parent = candidate
 
-                if best_parent >= 0:
-                    current_parents.append(best_parent)
-                    current_score = best_score
-                    adjacency[best_parent, var] = 1
-                else:
-                    break
+                    if best_parent >= 0:
+                        current_parents.append(best_parent)
+                        current_set.add(best_parent)
+                        pa_card *= int(card_i64[best_parent])
+                        current_score = best_score
+                        dag.add_edge(best_parent, var)
+                    else:
+                        break
+        finally:
+            if has_bind:
+                scorer._unbind_native()
 
-        return adjacency
+        return dag.adj
 
 
 # ---------------------------------------------------------------------------
@@ -737,6 +878,12 @@ class StableHillClimbLearner:
         perm_constrained = perm_pos is not None
 
         scorer = self.scoring if sample_weights is None else self.scoring.with_weights(sample_weights)
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+        has_bind = hasattr(scorer, "_bind_native")
+        if has_bind:
+            scorer._bind_native(data, data_T, card_i64)
+
         cache: dict = {}
 
         def local(var: int, parents: List[int]) -> float:
@@ -745,89 +892,112 @@ class StableHillClimbLearner:
                 cache[key] = scorer.local_score(var, list(parents), data, cardinality)
             return cache[key]
 
-        def parents_of(var: int) -> List[int]:
-            return list(np.where(adjacency[:, var] > 0)[0])
-
         if initial_structure is None:
-            adjacency = np.zeros((n_vars, n_vars), dtype=int)
+            init_adj = None
         else:
-            adjacency = _prepare_initial_structure(initial_structure, n_vars, allowed, mp)
+            init_adj = _prepare_initial_structure(initial_structure, n_vars, allowed, mp)
+
+        dag = _IncrementalDAG(n_vars, card_i64, init_adj)
+        allowed_sets: List[Set[int]] = [set(allowed[v]) for v in range(n_vars)]
+        node_score: List[float] = [0.0] * n_vars
+        add_deltas: List[Dict[int, Optional[float]]] = [{} for _ in range(n_vars)]
+        del_deltas: List[Dict[int, float]] = [{} for _ in range(n_vars)]
+        limit_ts = self.limit_table_size
+        card_list = dag.card
+
+        def get_add_delta(v: int, u: int) -> Optional[float]:
+            ad = add_deltas[v]
+            if u in ad:
+                return ad[u]
+            if limit_ts and card_list[v] * dag.pa_card[v] * card_list[u] > n_samples:
+                ad[u] = None
+                return None
+            pa_v = dag.parents[v]
+            d = local(v, pa_v + [u]) - node_score[v]
+            ad[u] = d
+            return d
+
+        def get_del_delta(v: int, u: int) -> float:
+            dd = del_deltas[v]
+            if u in dd:
+                return dd[u]
+            pa_v = dag.parents[v]
+            d = local(v, [p for p in pa_v if p != u]) - node_score[v]
+            dd[u] = d
+            return d
 
         n_iter = 0
-        for _ in range(self.max_iter):
-            best_key = None
-            best_op: Optional[tuple] = None
+        try:
+            for v in range(n_vars):
+                node_score[v] = local(v, dag.parents[v])
 
-            for u in range(n_vars):
+            for _ in range(self.max_iter):
+                best_key = None
+                best_op: Optional[tuple] = None
+
+                # ADD moves: iterate target v -> allowed candidate parent u
                 for v in range(n_vars):
-                    if u == v:
-                        continue
+                    pa_v = dag.parents[v]
+                    if len(pa_v) < mp:
+                        ps_v = dag.parent_set[v]
+                        ch_v_mask = dag.children_mask[v]
+                        anc = dag.anc
+                        for u in allowed[v]:
+                            if u in ps_v or ((ch_v_mask >> u) & 1):
+                                continue
+                            if not perm_constrained and ((anc[u] >> v) & 1):
+                                continue
+                            delta = get_add_delta(v, u)
+                            if delta is None:
+                                continue
+                            k = _op_key(delta, "add", u, v)
+                            if best_key is None or k > best_key:
+                                best_key, best_op = k, ("add", u, v)
 
-                    # ADD u → v
-                    if adjacency[u, v] == 0 and adjacency[v, u] == 0 and u in allowed[v]:
-                        pa_v = parents_of(v)
-                        if len(pa_v) < mp:
-                            if perm_constrained or not _would_create_cycle(adjacency, u, v):
-                                new_pa = pa_v + [u]
-                                if not self.limit_table_size or _joint_table_size(cardinality, [v] + new_pa) <= n_samples:
-                                    delta = local(v, new_pa) - local(v, pa_v)
-                                    k = _op_key(delta, "add", u, v)
-                                    if best_key is None or k > best_key:
-                                        best_key, best_op = k, ("add", u, v)
-
-                    # DELETE u → v
-                    if adjacency[u, v] == 1:
-                        pa_v = parents_of(v)
-                        new_pa = [p for p in pa_v if p != u]
-                        delta = local(v, new_pa) - local(v, pa_v)
-                        k = _op_key(delta, "del", u, v)
+                    # DELETE & REVERSE moves: iterate only over existing parents u -> v
+                    for u in pa_v:
+                        d_del = get_del_delta(v, u)
+                        k = _op_key(d_del, "del", u, v)
                         if best_key is None or k > best_key:
                             best_key, best_op = k, ("del", u, v)
 
-                    # REVERSE u → v  becomes  v → u
-                    # Only possible if v is an allowed parent of u.
-                    if adjacency[u, v] == 1 and v in allowed[u]:
-                        pa_u = parents_of(u)
-                        pa_v = parents_of(v)
-                        if len(pa_u) < mp:
-                            can_rev: bool
-                            if perm_constrained:
-                                can_rev = True  # ordering already guaranteed by allowed[u]
-                            else:
-                                adjacency[u, v] = 0
-                                can_rev = not _would_create_cycle(adjacency, v, u)
-                                adjacency[u, v] = 1
-                            if can_rev:
-                                new_pa_u = pa_u + [v]
-                                new_pa_v = [p for p in pa_v if p != u]
-                                if not self.limit_table_size or _joint_table_size(cardinality, [u] + new_pa_u) <= n_samples:
-                                    delta = (
-                                        local(v, new_pa_v) + local(u, new_pa_u)
-                                        - local(v, pa_v) - local(u, pa_u)
-                                    )
-                                    k = _op_key(delta, "rev", u, v)
+                        if v in allowed_sets[u] and len(dag.parents[u]) < mp:
+                            if perm_constrained or not dag.would_rev_cycle(u, v):
+                                d_add_u = get_add_delta(u, v)
+                                if d_add_u is not None:
+                                    k = _op_key(d_del + d_add_u, "rev", u, v)
                                     if best_key is None or k > best_key:
                                         best_key, best_op = k, ("rev", u, v)
 
-            if best_op is None or best_key[0] <= 0.0:
-                break
+                if best_op is None or best_key[0] <= 0.0:
+                    break
 
-            op, u, v = best_op
-            if op == "add":
-                adjacency[u, v] = 1
-            elif op == "del":
-                adjacency[u, v] = 0
-            else:  # rev
-                adjacency[u, v] = 0
-                adjacency[v, u] = 1
-            for key in [k for k in cache if k[0] in (u, v)]:
-                cache.pop(key, None)
-            n_iter += 1
+                op, u, v = best_op
+                if op == "add":
+                    dag.add_edge(u, v)
+                    changed_nodes = (v,)
+                elif op == "del":
+                    dag.del_edge(u, v)
+                    changed_nodes = (v,)
+                else:  # rev
+                    dag.rev_edge(u, v)
+                    changed_nodes = (u, v)
+
+                for w in changed_nodes:
+                    node_score[w] = local(w, dag.parents[w])
+                    add_deltas[w].clear()
+                    del_deltas[w].clear()
+                for key in [k for k in cache if k[0] in changed_nodes]:
+                    cache.pop(key, None)
+                n_iter += 1
+        finally:
+            if has_bind:
+                scorer._unbind_native()
 
         # Number of accepted moves this run (used to verify that warm-starting
         # converges in fewer iterations than an empty-graph start).
         self.last_n_iter_ = n_iter
-        return adjacency
+        return dag.adj
 
 
 # ---------------------------------------------------------------------------
@@ -1086,69 +1256,22 @@ def _chi_square_conditional_independence(
     cardinality: np.ndarray,
     alpha: float,
     weights: np.ndarray,
+    *,
+    data_T: Optional[np.ndarray] = None,
+    card_i64: Optional[np.ndarray] = None,
 ) -> bool:
     """Return True when X ⟂ Y | cond under a stratified chi-square test."""
-    card_x = int(cardinality[x])
-    card_y = int(cardinality[y])
-
-    total_stat = 0.0
-    total_dof = 0
-
-    if len(cond) == 0:
-        table = _weighted_contingency(data[:, x], data[:, y], card_x, card_y, weights)
-        row_sum = table.sum(axis=1, keepdims=True)
-        col_sum = table.sum(axis=0, keepdims=True)
-        n = table.sum()
-        if n <= 0:
-            return True
-        expected = (row_sum @ col_sum) / n
-        valid = expected > 0
-        if not np.any(valid):
-            return True
-        safe_exp = np.where(valid, expected, 1.0)  # avoid div-by-zero outside valid
-        total_stat = float(np.sum(np.where(valid, (table - expected) ** 2 / safe_exp, 0.0)))
-        total_dof = (card_x - 1) * (card_y - 1)
-        if total_dof <= 0:
-            return True
-        p_value = float(chi2_dist.sf(total_stat, total_dof))
-        return p_value > alpha
-
-    mult = 1
-    cond_idx = np.zeros(data.shape[0], dtype=int)
-    for var in cond:
-        cond_idx += data[:, var] * mult
-        mult *= int(cardinality[var])
-
-    for cfg in range(mult):
-        mask = cond_idx == cfg
-        if not np.any(mask):
-            continue
-        table = _weighted_contingency(
-            data[mask, x],
-            data[mask, y],
-            card_x,
-            card_y,
-            weights[mask],
-        )
-        n = table.sum()
-        if n <= 0:
-            continue
-        row_sum = table.sum(axis=1, keepdims=True)
-        col_sum = table.sum(axis=0, keepdims=True)
-        expected = (row_sum @ col_sum) / n
-        valid = expected > 0
-        active_rows = int(np.sum(row_sum[:, 0] > 0))
-        active_cols = int(np.sum(col_sum[0, :] > 0))
-        dof = (active_rows - 1) * (active_cols - 1)
-        if dof <= 0 or not np.any(valid):
-            continue
-        safe_exp = np.where(valid, expected, 1.0)
-        total_stat += float(np.sum(np.where(valid, (table - expected) ** 2 / safe_exp, 0.0)))
-        total_dof += dof
-
+    if data_T is None:
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+    if card_i64 is None:
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+    cond_arr = np.asarray(cond, dtype=np.int64)
+    total_stat, total_dof = _native.chi2_ci_stat(
+        data_T, int(x), int(y), cond_arr, card_i64, weights
+    )
     if total_dof <= 0:
         return True
-    p_value = float(chi2_dist.sf(total_stat, total_dof))
+    p_value = float(chdtrc(total_dof, total_stat))
     return p_value > alpha
 
 
@@ -1688,10 +1811,16 @@ class PCLearner:
         interaction_matrix: Optional[np.ndarray] = None,
         sample_weights: Optional[np.ndarray] = None,
     ) -> np.ndarray:
-        data = np.asarray(data, dtype=int)
+        data = np.asarray(data, dtype=np.int64)
+        self._data_T = np.ascontiguousarray(data.T)
+        self._card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
         mp = self.max_parents if self.max_parents is not None else _default_max_parents(cardinality)
-        weights = self._make_weights(data.shape[0], sample_weights)
-        skeleton, sep_sets = self._find_skeleton(data, n_vars, cardinality, weights, interaction_matrix)
+        weights = np.ascontiguousarray(self._make_weights(data.shape[0], sample_weights), dtype=np.float64)
+        try:
+            skeleton, sep_sets = self._find_skeleton(data, n_vars, cardinality, weights, interaction_matrix)
+        finally:
+            self._data_T = None
+            self._card_i64 = None
         directed = _orient_v_structures(n_vars, skeleton, sep_sets)
         directed = _apply_meek_rules(n_vars, skeleton, directed)
         return _skeleton_to_adjacency(n_vars, skeleton, directed, permutation, mp)
@@ -1705,7 +1834,9 @@ class PCLearner:
 
     def _ci_test(self, data, x, y, cond, cardinality, weights):
         return _chi_square_conditional_independence(
-            data, x, y, cond, cardinality, self.alpha_ci, weights
+            data, x, y, cond, cardinality, self.alpha_ci, weights,
+            data_T=getattr(self, "_data_T", None),
+            card_i64=getattr(self, "_card_i64", None),
         )
 
     def _find_skeleton(self, data, n_vars, cardinality, weights, interaction_matrix):
@@ -1989,65 +2120,48 @@ def _ndg_grow_tree(
     max_parents: int,
     max_depth: Optional[int],
     max_leaves: Optional[int],
+    *,
+    data_T: Optional[np.ndarray] = None,
+    card_i64: Optional[np.ndarray] = None,
 ) -> Dict[int, float]:
-    """Grow **one** decision tree for *var* over *candidates*; return split vars.
-
-    Greedy top-down growth using cached weighted joint histograms (the fast
-    sufficient-statistics recipe).  ``split_score`` selects the gain metric
-    (``"mdl"``/``"bic"`` cheaper BIC gain, ``"k2"`` Bayesian gain).  Growth
-    respects ``max_parents`` distinct split variables, ``max_depth`` and
-    ``max_leaves``.  Returns a mapping ``{split_var: best_gain}`` used both as
-    the parent set of *var* and to order edges when assembling the global DAG.
-    """
-    from bayes_nets.scoring import _dt_ll_rows, _k2_ll_rows, _weighted_joint_hist
-
-    k = int(cardinality[var])
-    alpha_k = alpha / k
-    var_vals = data[:, var]
-    n_total = float(w.sum())
+    """Grow **one** decision tree for *var* over *candidates*; return split vars."""
+    if data_T is None:
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+    if card_i64 is None:
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+    w_f64 = np.ascontiguousarray(w, dtype=np.float64)
+    n_total = float(w_f64.sum())
     use_k2 = (split_score == "k2")
     used: Dict[int, float] = {}
     budget = {"count": 1}
-
-    def base_score(idx: np.ndarray) -> float:
-        hist = np.bincount(var_vals[idx], weights=w[idx], minlength=k).astype(float).reshape(1, k)
-        rows = _k2_ll_rows(hist, alpha, alpha_k) if use_k2 else _dt_ll_rows(hist, alpha_k)
-        return float(rows.sum())
 
     def build(idx: np.ndarray, avail: List[int], depth: int) -> None:
         if (idx.size == 0 or not avail
                 or (max_depth is not None and depth >= max_depth)):
             return
-        base = base_score(idx)
-        best_gain, best_p, best_cp = 0.0, -1, 0
-        for p in avail:
-            # Enforce the distinct-parent cap: a brand-new variable is only
-            # allowed while we are below max_parents.
-            if p not in used and len(used) >= max_parents:
-                continue
-            cp = int(cardinality[p])
-            if max_leaves is not None and budget["count"] + (cp - 1) > max_leaves:
-                continue
-            hist = _weighted_joint_hist(data[idx, p], var_vals[idx], w[idx], cp, k)
-            if use_k2:
-                gain = float(_k2_ll_rows(hist, alpha, alpha_k).sum()) - base
-            else:
-                children = float(_dt_ll_rows(hist, alpha_k).sum())
-                extra = (cp - 1) * (k - 1)
-                gain = children - base - extra * np.log(max(n_total, 1.0)) / 2.0
-            if gain > best_gain:
-                best_gain, best_p, best_cp = gain, p, cp
-
-        if best_p < 0:
+        if len(used) >= max_parents:
+            eff_avail = [p for p in avail if p in used]
+            if not eff_avail:
+                return
+        else:
+            eff_avail = avail
+        max_extra = -1 if max_leaves is None else (max_leaves - budget["count"])
+        best_rel, best_gain = _native.dt_best_split(
+            data_T, card_i64, int(var), idx, np.asarray(eff_avail, dtype=np.int64),
+            w_f64, float(alpha), n_total, use_k2, int(max_extra),
+        )
+        if best_rel < 0:
             return
-        used[best_p] = max(used.get(best_p, float("-inf")), best_gain)
+        best_p = eff_avail[best_rel]
+        best_cp = int(card_i64[best_p])
+        used[best_p] = max(used.get(best_p, float("-inf")), float(best_gain))
         budget["count"] += best_cp - 1
         remaining = [q for q in avail if q != best_p]
-        pv = data[idx, best_p]
+        pv = data_T[best_p, idx]
         for val in range(best_cp):
             build(idx[pv == val], remaining, depth + 1)
 
-    build(np.arange(data.shape[0]), list(candidates), 0)
+    build(np.arange(data_T.shape[1], dtype=np.int64), list(candidates), 0)
     return used
 
 
@@ -2134,6 +2248,8 @@ class DecisionGraphNDGLearner:
             w = np.asarray(sample_weights, dtype=float) * n
 
         # 1. Grow one tree per variable; collect candidate edges with their gain.
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
         edges: List[Tuple[float, int, int]] = []
         for v in range(n_vars):
             cands = allowed[v]
@@ -2142,6 +2258,7 @@ class DecisionGraphNDGLearner:
             used = _ndg_grow_tree(
                 v, cands, data, cardinality, w, self.alpha, self.split_score,
                 mp, self.max_tree_depth, self.max_leaves,
+                data_T=data_T, card_i64=card_i64,
             )
             for p, gain in used.items():
                 edges.append((float(gain), int(p), v))
@@ -2149,14 +2266,14 @@ class DecisionGraphNDGLearner:
         # 2. Assemble a DAG: add edges by decreasing gain, cycle- and cap-safe.
         # Deterministic tie-break by (parent, child) after the gain key.
         edges.sort(key=lambda e: (e[0], -e[1], -e[2]), reverse=True)
-        adjacency = np.zeros((n_vars, n_vars), dtype=int)
+        dag = _IncrementalDAG(n_vars, card_i64)
         for gain, p, v in edges:
-            if np.sum(adjacency[:, v]) >= mp:
+            if len(dag.parents[v]) >= mp:
                 continue
             # Under a permutation the ordering already guarantees acyclicity.
-            if perm_constrained or not _would_create_cycle(adjacency, p, v):
-                adjacency[p, v] = 1
-        return adjacency
+            if perm_constrained or not dag.would_add_cycle(p, v):
+                dag.add_edge(p, v)
+        return dag.adj
 
 
 # ---------------------------------------------------------------------------
@@ -2370,51 +2487,15 @@ def _group_lasso_bcd(
     max_iter: int = 200,
     tol: float = 1e-5,
 ) -> np.ndarray:
-    """Solve group-lasso  ½‖y-Φβ‖² + λ Σ_g ‖β_g‖₂  by block-coord descent.
-
-    ``groups`` is a list of index arrays partitioning the columns of ``phi``.
-    Returns the coefficient vector β.  Each block update solves the group
-    sub-problem in closed form using the block's Gram matrix.
-    """
-    n, p = phi.shape
-    beta = np.zeros(p, dtype=float)
-    residual = y - phi @ beta
-    grams = [phi[:, g].T @ phi[:, g] for g in groups]
-    # Ridge-stabilised inverse for the "keep" branch.
-    inv = []
-    for G, gidx in zip(grams, groups):
-        d = G.shape[0]
-        inv.append(np.linalg.pinv(G + 1e-8 * np.eye(d)))
-
-    for _ in range(max_iter):
-        max_change = 0.0
-        for gi, g in enumerate(groups):
-            phg = phi[:, g]
-            # partial residual excluding this group
-            residual += phg @ beta[g]
-            z = phg.T @ residual
-            new_beta_g = np.zeros_like(beta[g])
-            if np.linalg.norm(z) > lam:
-                # Solve (G + λ/‖β_g‖ I) β_g = z  via a few fixed-point steps.
-                bg = inv[gi] @ z
-                for _inner in range(25):
-                    nrm = np.linalg.norm(bg)
-                    if nrm < 1e-12:
-                        break
-                    Gr = grams[gi] + (lam / nrm) * np.eye(len(g))
-                    bg_new = np.linalg.solve(Gr, z)
-                    if np.linalg.norm(bg_new - bg) < 1e-9:
-                        bg = bg_new
-                        break
-                    bg = bg_new
-                new_beta_g = bg
-            change = np.linalg.norm(new_beta_g - beta[g])
-            max_change = max(max_change, change)
-            beta[g] = new_beta_g
-            residual -= phg @ beta[g]
-        if max_change < tol:
-            break
-    return beta
+    """Solve group-lasso  ½‖y-Φβ‖² + λ Σ_g ‖β_g‖₂  by block-coord descent."""
+    if not groups:
+        return np.zeros(phi.shape[1], dtype=float)
+    starts = np.array([int(g[0]) for g in groups], dtype=np.int64)
+    sizes = np.array([len(g) for g in groups], dtype=np.int64)
+    return np.asarray(
+        _native.group_lasso_bcd(phi, y, starts, sizes, float(lam), int(max_iter), float(tol)),
+        dtype=float,
+    )
 
 
 class SARTREPruner:

@@ -40,6 +40,8 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from scipy.special import gammaln
 
+from bayes_nets import _native
+
 
 # ---------------------------------------------------------------------------
 # Tree node
@@ -330,18 +332,21 @@ def learn_local_cpd(
         raise ValueError("decision-graph CPDs ('dg') and split_score='k2' "
                          "require alpha > 0 (the K2 score is undefined at "
                          "alpha=0); use 'dt' with an MDL split for no smoothing.")
-    data = np.asarray(data, dtype=int)
-    n = data.shape[0]
-    k = int(cardinality[var])
-    parents = list(parents)
-    parent_card = [int(cardinality[p]) for p in parents]
-    var_col = data[:, var]
-    parent_cols = data[:, parents] if parents else np.empty((n, 0), dtype=int)
+    data_i64 = np.asarray(data, dtype=np.int64)
+    n = data_i64.shape[0]
+    card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+    k = int(card_i64[var])
+    parents = [int(p) for p in parents]
+    parent_card = [int(card_i64[p]) for p in parents]
+    data_T = np.ascontiguousarray(data_i64.T)
+    var_col = data_T[var]
 
     if sample_weights is None:
-        w = np.ones(n, dtype=float)
+        w = np.ones(n, dtype=np.float64)
+        w_native = None
     else:
-        w = np.asarray(sample_weights, dtype=float) * n
+        w = np.ascontiguousarray(np.asarray(sample_weights, dtype=np.float64) * n)
+        w_native = w
     n_eff = float(w.sum())
     alpha_k = alpha / k
 
@@ -355,56 +360,34 @@ def learn_local_cpd(
         return _weighted_counts(var_col, idx, k, w)
 
     def build(idx: np.ndarray, avail: List[int], depth: int) -> _Node:
-        node_counts = counts_of(idx)
         if (len(avail) == 0 or idx.size == 0
                 or (max_depth is not None and depth >= max_depth)):
             leaf = _Node()
-            leaves.append((leaf, node_counts, idx))
+            leaves.append((leaf, counts_of(idx), idx))
             return leaf
 
-        if use_k2:
-            base = _k2_leaf(node_counts, alpha, alpha_k)
-        else:
-            base = _leaf_ll(node_counts, alpha_k)
+        max_extra = -1 if max_leaves is None else (max_leaves - leaf_budget["count"])
+        cand_vars = np.array([parents[pos] for pos in avail], dtype=np.int64)
+        best_rel, _ = _native.dt_best_split(
+            data_T, card_i64, int(var), idx, cand_vars, w_native,
+            float(alpha), float(n_eff), use_k2, int(max_extra),
+        )
 
-        best_gain, best_pos = 0.0, -1
-        for pos in avail:
-            cp = parent_card[pos]
-            # Respect the leaf budget: splitting on `pos` replaces this leaf
-            # with `cp` leaves (net +cp-1); skip splits that would overflow.
-            if max_leaves is not None and leaf_budget["count"] + (cp - 1) > max_leaves:
-                continue
-            pv = parent_cols[idx, pos]
-            child_score = 0.0
-            for v in range(cp):
-                cidx = idx[pv == v]
-                cc = counts_of(cidx)
-                if use_k2:
-                    child_score += _k2_leaf(cc, alpha, alpha_k)
-                else:
-                    child_score += _leaf_ll(cc, alpha_k)
-            if use_k2:
-                gain = child_score - base
-            else:
-                # BIC/MDL penalty for the extra leaves introduced by the split
-                extra = (cp - 1) * (k - 1)
-                gain = child_score - base - extra * np.log(max(n_eff, 1.0)) / 2.0
-            if gain > best_gain:
-                best_gain, best_pos = gain, pos
-
-        if best_pos < 0:
+        if best_rel < 0:
             leaf = _Node()
-            leaves.append((leaf, node_counts, idx))
+            leaves.append((leaf, counts_of(idx), idx))
             return leaf
 
+        best_pos = avail[best_rel]
+        best_var = parents[best_pos]
         cp = parent_card[best_pos]
         leaf_budget["count"] += cp - 1  # commit the extra leaves
-        pv = parent_cols[idx, best_pos]
+        pv = data_T[best_var, idx]
         remaining = [q for q in avail if q != best_pos]
         children = [build(idx[pv == v], remaining, depth + 1) for v in range(cp)]
         return _Node(split=best_pos, children=children)
 
-    root = build(np.arange(n), list(range(len(parents))), 0)
+    root = build(np.arange(n, dtype=np.int64), list(range(len(parents))), 0)
 
     # ---- assign leaf distributions --------------------------------------
     if method == "dg" and len(leaves) > 1:
@@ -429,28 +412,10 @@ def _merge_leaves(leaf_counts: List[np.ndarray], alpha: float,
 
     Returns a partition of ``range(len(leaf_counts))`` (list of index groups).
     """
-    groups: List[List[int]] = [[i] for i in range(len(leaf_counts))]
-    counts: List[np.ndarray] = [c.copy() for c in leaf_counts]
-    changed = True
-    while changed and len(groups) > 1:
-        changed = False
-        best = None
-        for i in range(len(groups)):
-            si = _k2_leaf(counts[i], alpha, alpha_k)
-            for j in range(i + 1, len(groups)):
-                merged = counts[i] + counts[j]
-                gain = (_k2_leaf(merged, alpha, alpha_k)
-                        - si - _k2_leaf(counts[j], alpha, alpha_k))
-                if gain > 0.0 and (best is None or gain > best[0]):
-                    best = (gain, i, j, merged)
-        if best is not None:
-            _, i, j, merged = best
-            groups[i] = groups[i] + groups[j]
-            counts[i] = merged
-            del groups[j]
-            del counts[j]
-            changed = True
-    return groups
+    if len(leaf_counts) <= 1:
+        return [[i] for i in range(len(leaf_counts))]
+    lc_mat = np.ascontiguousarray(np.vstack(leaf_counts), dtype=np.float64)
+    return _native.merge_leaves_best_k2(lc_mat, float(alpha))
 
 
 # ---------------------------------------------------------------------------

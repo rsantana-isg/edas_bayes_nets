@@ -104,6 +104,36 @@ class ScoringMethod(ABC):
         """Return a copy of this scorer with new sample weights."""
         return type(self)(alpha=self.alpha, sample_weights=sample_weights)  # type: ignore[call-arg]
 
+    def _bind_native(
+        self,
+        data: np.ndarray,
+        data_T: np.ndarray,
+        card_i64: np.ndarray,
+    ) -> None:
+        """Cache transposed int64 data and effective weights for repeated local_score calls."""
+        self._bound_data = data
+        self._bound_data_T = data_T
+        self._bound_card = card_i64
+        sw = getattr(self, "sample_weights", None)
+        w = _effective_weights(data.shape[0], sw)
+        self._bound_w = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
+
+    def _unbind_native(self) -> None:
+        self._bound_data = None
+        self._bound_data_T = None
+        self._bound_card = None
+        self._bound_w = None
+
+    def _get_native_arrays(self, data: np.ndarray, cardinality: np.ndarray):
+        if getattr(self, "_bound_data", None) is data:
+            return self._bound_data_T, self._bound_card, self._bound_w
+        data_T = np.ascontiguousarray(np.asarray(data, dtype=np.int64).T)
+        card_i64 = np.ascontiguousarray(cardinality, dtype=np.int64)
+        sw = getattr(self, "sample_weights", None)
+        w = _effective_weights(data.shape[0], sw)
+        w_f64 = None if w is None else np.ascontiguousarray(w, dtype=np.float64)
+        return data_T, card_i64, w_f64
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers (shared by BIC / AIC)
@@ -175,8 +205,9 @@ def _parent_config_indices(
 def _n_parameters(var: int, parents: List[int], cardinality: np.ndarray) -> int:
     """Return the number of free parameters in the CPD of *var*."""
     k = int(cardinality[var])
-    parent_card = [int(cardinality[p]) for p in parents]
-    n_parent_configs = int(np.prod(parent_card)) if parent_card else 1
+    n_parent_configs = 1
+    for p in parents:
+        n_parent_configs *= int(cardinality[p])
     return n_parent_configs * (k - 1)
 
 
@@ -213,9 +244,11 @@ class BICScoringMethod(ScoringMethod):
         cardinality: np.ndarray,
     ) -> float:
         n = data.shape[0]
-        ll = _log_likelihood(var, parents, data, cardinality, self.alpha, self.sample_weights)
-        k = _n_parameters(var, parents, cardinality)
-        return ll - 0.5 * k * np.log(n)
+        data_T, card_i64, w_f64 = self._get_native_arrays(data, cardinality)
+        pa_arr = np.asarray(parents, dtype=np.int64)
+        ll = float(_native.tabular_ll_score(data_T, card_i64, int(var), pa_arr, w_f64, float(self.alpha)))
+        k = _n_parameters(var, parents, card_i64)
+        return ll - 0.5 * k * float(np.log(n))
 
 
 # ---------------------------------------------------------------------------
@@ -247,8 +280,10 @@ class AICScoringMethod(ScoringMethod):
         data: np.ndarray,
         cardinality: np.ndarray,
     ) -> float:
-        ll = _log_likelihood(var, parents, data, cardinality, self.alpha, self.sample_weights)
-        k = _n_parameters(var, parents, cardinality)
+        data_T, card_i64, w_f64 = self._get_native_arrays(data, cardinality)
+        pa_arr = np.asarray(parents, dtype=np.int64)
+        ll = float(_native.tabular_ll_score(data_T, card_i64, int(var), pa_arr, w_f64, float(self.alpha)))
+        k = _n_parameters(var, parents, card_i64)
         return ll - k
 
 
@@ -289,22 +324,9 @@ class K2ScoringMethod(ScoringMethod):
         data: np.ndarray,
         cardinality: np.ndarray,
     ) -> float:
-        k = int(cardinality[var])
-        n_samples = data.shape[0]
-        alpha = self.alpha
-        alpha_k = alpha / k
-        w = _effective_weights(n_samples, self.sample_weights)
-
-        if not parents:
-            counts = np.bincount(data[:, var], weights=w, minlength=k).astype(float)
-            n_total = counts.sum()
-            score = gammaln(alpha) - gammaln(n_total + alpha)
-            score += float(np.sum(gammaln(counts + alpha_k) - gammaln(alpha_k)))
-            return float(score)
-
-        parent_card = [int(cardinality[p]) for p in parents]
-        hist = _native.count_configs(data[:, var], data[:, parents], parent_card, k, w)
-        return float(_native.k2_ll_rows(hist, alpha, alpha_k).sum())
+        data_T, card_i64, w_f64 = self._get_native_arrays(data, cardinality)
+        pa_arr = np.asarray(parents, dtype=np.int64)
+        return float(_native.tabular_k2_score(data_T, card_i64, int(var), pa_arr, w_f64, float(self.alpha)))
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +396,14 @@ class K2PenScoringMethod(ScoringMethod):
                 f"Unknown penalty '{pen}'. Use 'bic', 'aic', or a float constant."
             )
         return float(pen)
+
+    def _bind_native(self, data: np.ndarray, data_T: np.ndarray, card_i64: np.ndarray) -> None:
+        super()._bind_native(data, data_T, card_i64)
+        self._k2._bind_native(data, data_T, card_i64)
+
+    def _unbind_native(self) -> None:
+        super()._unbind_native()
+        self._k2._unbind_native()
 
     def local_score(
         self,
@@ -520,15 +550,11 @@ class DecisionTreeMDLScorer(ScoringMethod):
         data: np.ndarray,
         cardinality: np.ndarray,
     ) -> float:
-        n = data.shape[0]
-        w = _effective_weights(n, self.sample_weights)
-        if w is None:
-            w = np.ones(n, dtype=float)
-        k = int(cardinality[var])
-        alpha_k = self.alpha / k
-        idx = np.arange(n)
-        budget = {"count": 1}  # running leaf count for the max_leaves cap
-        return self._tree_score(var, list(parents), idx, data, cardinality, w, n, k, alpha_k, 0, budget)
+        data_T, card_i64, w_f64 = self._get_native_arrays(data, cardinality)
+        pa_arr = np.asarray(parents, dtype=np.int64)
+        md = -1 if self.max_tree_depth is None else int(self.max_tree_depth)
+        ml = -1 if self.max_leaves is None else int(self.max_leaves)
+        return float(_native.dt_local_score(data_T, card_i64, int(var), pa_arr, w_f64, float(self.alpha), md, ml))
 
     # ------------------------------------------------------------------
     # Internal: greedy top-down tree building
@@ -679,16 +705,14 @@ class DecisionGraphBayesianScorer(ScoringMethod):
         data: np.ndarray,
         cardinality: np.ndarray,
     ) -> float:
-        n = data.shape[0]
-        w = _effective_weights(n, self.sample_weights)
-        if w is None:
-            w = np.ones(n, dtype=float)
-        k = int(cardinality[var])
-        alpha_k = self.alpha / k
-        idx = np.arange(n)
-        budget = {"count": 1}  # running leaf count for the max_leaves cap
-        leaves = self._build_leaves(var, list(parents), idx, data, cardinality, w, n, k, alpha_k, 0, budget)
-        return sum(self._k2_leaf(var, leaf_idx, data, k, alpha_k, w) for leaf_idx in leaves)
+        data_T, card_i64, w_f64 = self._get_native_arrays(data, cardinality)
+        pa_arr = np.asarray(parents, dtype=np.int64)
+        md = -1 if self.max_tree_depth is None else int(self.max_tree_depth)
+        ml = -1 if self.max_leaves is None else int(self.max_leaves)
+        return float(_native.dg_local_score(
+            data_T, card_i64, int(var), pa_arr, w_f64, float(self.alpha),
+            md, ml, self.split_score == "k2",
+        ))
 
     # ------------------------------------------------------------------
     # Internal helpers
