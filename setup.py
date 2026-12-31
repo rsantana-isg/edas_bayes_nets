@@ -29,7 +29,13 @@ class OptionalBuildExt(build_ext):
 
 ext_modules = []
 
+# BAYES_NETS_NO_BUILD_EXT=1 builds the pure-Python wheel (no compiled kernels).
+# The release workflow uses it for the platform-independent fallback wheel.
+_NO_BUILD_EXT = os.environ.get("BAYES_NETS_NO_BUILD_EXT", "0") == "1"
+
 try:
+    if _NO_BUILD_EXT:
+        raise RuntimeError("BAYES_NETS_NO_BUILD_EXT=1: building the pure-Python wheel")
     import numpy as np
     from Cython.Build import cythonize
 
@@ -41,7 +47,9 @@ try:
                 sources=[pyx_path],
                 include_dirs=[np.get_include()],
                 define_macros=[("NPY_NO_DEPRECATED_API", "NPY_1_7_API_VERSION")],
-                extra_compile_args=["-O3"],
+                # portable code generation: wheels must run on any CPU of the target
+                # architecture (never -march=native)
+                extra_compile_args=["-O3"] if not sys.platform.startswith("win") else ["/O2"],
             )
         ]
         ext_modules = cythonize(
@@ -55,7 +63,8 @@ try:
             },
         )
 except Exception as err:
-    warnings.warn(f"Cython or NumPy not available at setup time: {err}")
+    if not _NO_BUILD_EXT:
+        warnings.warn(f"Cython or NumPy not available at setup time: {err}")
     ext_modules = []
 
 setup(

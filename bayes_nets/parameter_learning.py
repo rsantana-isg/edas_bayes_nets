@@ -285,7 +285,14 @@ class LogisticRegressionParameterLearner:
         via the ``elasticnet`` / ``l1_ratio=1.0`` route on newer versions
         where ``penalty`` is deprecated.
         """
+        import inspect
+
         common = dict(solver="saga", C=self.C, max_iter=self.max_iter, tol=1e-3)
+        # Recent scikit-learn removed ``penalty``: ``l1_ratio=1.0`` alone is pure L1.
+        # Where ``penalty`` still exists, ``l1_ratio`` is ignored unless the penalty
+        # is 'elasticnet', so the signature (not a TypeError) decides which API to use.
+        if "penalty" not in inspect.signature(LogisticRegression.__init__).parameters:
+            return LogisticRegression(l1_ratio=1.0, **common)
         try:
             return LogisticRegression(penalty="elasticnet", l1_ratio=1.0, **common)
         except TypeError:  # pragma: no cover - very old sklearn

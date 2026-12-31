@@ -1,0 +1,43 @@
+name: tests
+
+# Runs on every push/PR to main. The compiled and pure-Python paths are both
+# tested, because the pure fallback is what users on macOS/Windows get.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: py${{ matrix.python }} ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12"]
+        mode: [compiled, pure]
+        include:
+          - python: "3.9"
+            mode: pure
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        env:
+          BAYES_NETS_NO_BUILD_EXT: ${{ matrix.mode == 'pure' && '1' || '0' }}
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+      - name: Check which path is active
+        run: |
+          python -c "import bayes_nets._native as n; print('HAVE_NATIVE =', n.HAVE_NATIVE)"
+          if [ "${{ matrix.mode }}" = "compiled" ]; then
+            python -c "import bayes_nets._native as n; assert n.HAVE_NATIVE"
+          fi
+      - name: Tests
+        env:
+          BAYES_NETS_DISABLE_NATIVE: ${{ matrix.mode == 'pure' && '1' || '0' }}
+        run: python -m pytest tests -q -n 2 -m "not slow"

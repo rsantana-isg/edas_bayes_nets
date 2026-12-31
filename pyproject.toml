@@ -35,7 +35,7 @@ dependencies = [
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.4", "networkx>=3.0"]
-dev = ["pytest>=7", "pytest-cov>=3"]
+dev = ["pytest>=7", "pytest-cov>=3", "pytest-xdist", "scikit-learn", "pandas"]
 
 [project.urls]
 Homepage = "https://github.com/rsantana-isg/edas_bayes_nets"

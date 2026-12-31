@@ -1,0 +1,7 @@
+include LICENSE README.md CHANGELOG.md
+# Cython sources must be in the sdist so `pip install` from source can compile the kernels
+include bayes_nets/_native/*.pyx
+include bayes_nets/_native/*.py
+# never ship compiled binaries or generated C
+global-exclude *.so *.pyd *.pyc
+exclude bayes_nets/_native/_kernels.c

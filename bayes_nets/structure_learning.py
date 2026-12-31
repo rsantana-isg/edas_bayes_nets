@@ -3508,6 +3508,19 @@ def mi_candidate_mask(
     return mask
 
 
+
+def _elasticnet_logreg(LogisticRegression, l1_ratio, C, max_iter=200):
+    """Elastic-net logistic regression across scikit-learn versions.
+
+    Recent scikit-learn removed ``penalty`` (``l1_ratio`` alone selects L1/elastic-net);
+    older versions need ``penalty='elasticnet'`` or ``l1_ratio`` is silently ignored.
+    """
+    import inspect
+    kw = dict(l1_ratio=l1_ratio, solver="saga", C=C, max_iter=max_iter, tol=1e-3)
+    if "penalty" in inspect.signature(LogisticRegression.__init__).parameters:
+        kw["penalty"] = "elasticnet"
+    return LogisticRegression(**kw)
+
 def elasticnet_candidate_mask(
     data: np.ndarray,
     n_vars: int,
@@ -3556,8 +3569,7 @@ def elasticnet_candidate_mask(
         cols_keep = [c for u in range(n_vars) if u != v
                      for c in range(span[u][0], span[u][1])]
         Xv = X_all[:, cols_keep]
-        model = LogisticRegression(penalty="elasticnet", l1_ratio=l1_ratio,
-                                   solver="saga", C=C, max_iter=200, tol=1e-3)
+        model = _elasticnet_logreg(LogisticRegression, l1_ratio, C)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.fit(Xv, y, sample_weight=w)
