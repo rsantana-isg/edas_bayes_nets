@@ -86,17 +86,23 @@ def main():
         print("Local build (sdist + pure wheel)")
         out = tempfile.mkdtemp(prefix="release_")
         try:
-            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "build", "twine"], check=True)
-            subprocess.run([sys.executable, "-m", "build", "--sdist", "--outdir", out], check=True,
+            # throw-away virtual environment: never touches the system / user Python
+            # (which is "externally managed" on Debian/Ubuntu)
+            venv = os.path.join(out, ".venv")
+            subprocess.run([sys.executable, "-m", "venv", venv], check=True)
+            py = os.path.join(venv, "bin", "python")
+            subprocess.run([py, "-m", "pip", "install", "-q", "build", "twine"], check=True)
+            dist = os.path.join(out, "dist")
+            subprocess.run([py, "-m", "build", "--sdist", "--outdir", dist], check=True,
                            capture_output=True)
             env = dict(os.environ, **{env_var: "1"})
-            subprocess.run([sys.executable, "-m", "build", "--wheel", "--outdir", out], check=True,
+            subprocess.run([py, "-m", "build", "--wheel", "--outdir", dist], check=True,
                            capture_output=True, env=env)
-            subprocess.run([sys.executable, "-m", "twine", "check"] + glob.glob(out + "/*"),
+            subprocess.run([py, "-m", "twine", "check"] + glob.glob(dist + "/*"),
                            check=True, capture_output=True)
             ok("twine check passed")
-            sdist = glob.glob(out + "/*.tar.gz")
-            wheels = glob.glob(out + "/*.whl")
+            sdist = glob.glob(dist + "/*.tar.gz")
+            wheels = glob.glob(dist + "/*.whl")
             if len(sdist) != 1 or len(wheels) != 1:
                 fail(f"expected 1 sdist + 1 wheel, got {sdist} {wheels}")
             names = tarfile.open(sdist[0]).getnames()
