@@ -10,7 +10,10 @@ import pytest
 from scipy.stats import chisquare
 
 import bayes_nets._native._fallback as fallback
-import bayes_nets._native._kernels as native
+native = pytest.importorskip(
+    "bayes_nets._native._kernels",
+    reason="compiled kernels not available (pure-Python install)",
+)
 from bayes_nets import (
     BayesianNetwork,
     BICScoringMethod,

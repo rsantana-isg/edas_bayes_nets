@@ -11,7 +11,8 @@ on:
 jobs:
   test:
     name: py${{ matrix.python }} ${{ matrix.mode }}
-    runs-on: ubuntu-latest
+    # 3.9 is not available on newer Ubuntu images; the 3.9 pure job uses ubuntu-22.04
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-22.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

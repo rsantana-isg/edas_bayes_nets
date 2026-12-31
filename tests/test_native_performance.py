@@ -10,7 +10,10 @@ import pytest
 
 from bayes_nets import _native
 import bayes_nets._native._fallback as fallback
-import bayes_nets._native._kernels as native
+native = pytest.importorskip(
+    "bayes_nets._native._kernels",
+    reason="compiled kernels not available (pure-Python install)",
+)
 
 
 pytestmark = pytest.mark.skipif(not _native.HAVE_NATIVE, reason="Native kernels not compiled")
