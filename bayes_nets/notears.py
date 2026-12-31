@@ -36,11 +36,17 @@ Optimization for Structure Learning." NeurIPS 2018.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Optional
 
 import numpy as np
 from scipy.optimize import minimize
 from scipy.linalg import expm
+
+try:
+    from threadpoolctl import threadpool_limits as _threadpool_limits
+except ImportError:  # pragma: no cover - optional
+    _threadpool_limits = None
 
 
 def _sigmoid(z: np.ndarray) -> np.ndarray:
@@ -184,41 +190,70 @@ class BinaryNotearsLearner:
         marg = np.clip(marg, 1e-3, 1 - 1e-3)
         bias = np.log(marg / (1 - marg))
 
+        # Smooth L1 reformulation (Zheng et al. 2018): split W = W_pos - W_neg
+        # with box bounds W_pos >= 0, W_neg >= 0 (and 0 on diagonal / masked
+        # entries) so |W| = W_pos + W_neg is smooth linear for L-BFGS-B.
+        p2 = p * p
+        bounds = []
+        for idx_flat in range(p2):
+            r, c = divmod(idx_flat, p)
+            if r == c or (mask is not None and mask[r, c] == 0.0):
+                bounds.append((0.0, 0.0))
+            else:
+                bounds.append((0.0, None))
+        bounds = bounds + list(bounds) + [(None, None)] * p
+
         def unpack(v):
-            W = v[: p * p].reshape(p, p)
-            b = v[p * p:]
+            W_pos = v[:p2].reshape(p, p)
+            W_neg = v[p2:2 * p2].reshape(p, p)
+            W = W_pos - W_neg
+            b = v[2 * p2:]
             if mask is not None:
                 W = W * mask
-            return W, b
+            return W_pos, W_neg, W, b
 
         def objective(v):
-            W, b = unpack(v)
+            W_pos, W_neg, W, b = unpack(v)
             loss, G_W, G_b = self._loss(W, X, b, w_eff)
             hval, G_h = self._h(W)
-            obj = loss + 0.5 * rho * hval * hval + alpha_lag * hval \
-                + self.lambda1 * np.sum(np.abs(W))
-            grad_W = G_W + (rho * hval + alpha_lag) * G_h + self.lambda1 * np.sign(W)
+            obj = (
+                loss
+                + 0.5 * rho * hval * hval
+                + alpha_lag * hval
+                + self.lambda1 * (np.sum(W_pos) + np.sum(W_neg))
+            )
+            G_smooth = G_W + (rho * hval + alpha_lag) * G_h
             if mask is not None:
-                grad_W = grad_W * mask
-            np.fill_diagonal(grad_W, 0.0)
-            grad = np.concatenate([grad_W.ravel(), G_b])
+                G_smooth = G_smooth * mask
+            np.fill_diagonal(G_smooth, 0.0)
+            grad_pos = G_smooth + self.lambda1
+            grad_neg = -G_smooth + self.lambda1
+            grad = np.concatenate([grad_pos.ravel(), grad_neg.ravel(), G_b])
             return obj, grad
 
-        v = np.concatenate([W_est.ravel(), bias])
-        for _ in range(self.max_iter):
-            # solve the unconstrained subproblem for the current (rho, alpha)
-            sol = minimize(objective, v, jac=True, method="L-BFGS-B")
-            v = sol.x
-            W_new, bias = unpack(v)
-            h_new, _ = self._h(W_new)
-            W_est = W_new
-            # augmented-Lagrangian updates
-            if h_new > 0.25 * h:
-                rho = min(rho * 10, self.rho_max)
-            alpha_lag += rho * h_new
-            h = h_new
-            if h <= self.h_tol or rho >= self.rho_max:
-                break
+        v = np.concatenate([np.zeros(p2), np.zeros(p2), bias])
+        # Small-matrix expm and L-BFGS-B suffer severe BLAS thread contention
+        # when OpenBLAS/MKL spawns many threads per 20x20-100x100 call.
+        blas_ctx = (
+            _threadpool_limits(limits=1)
+            if (_threadpool_limits is not None and p <= 128)
+            else nullcontext()
+        )
+        with blas_ctx:
+            for _ in range(self.max_iter):
+                # solve the smooth box-constrained subproblem for the current (rho, alpha)
+                sol = minimize(objective, v, jac=True, method="L-BFGS-B", bounds=bounds)
+                v = sol.x
+                _, _, W_new, bias = unpack(v)
+                h_new, _ = self._h(W_new)
+                W_est = W_new
+                # augmented-Lagrangian updates
+                if h_new > 0.25 * h:
+                    rho = min(rho * 10, self.rho_max)
+                alpha_lag += rho * h_new
+                h = h_new
+                if h <= self.h_tol or rho >= self.rho_max:
+                    break
 
         # threshold to a binary DAG
         A = (np.abs(W_est) > self.w_threshold).astype(int)
